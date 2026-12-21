@@ -137,6 +137,10 @@ class App:
     # ---------- AC actions ----------
     async def apply(self, changes, who, label=None):
         changes = validate_changes(changes)
+        # Fan speed and Turbo are one choice: setting a speed (or Auto) turns Turbo off,
+        # unless the same command sets Turbo itself (e.g. the Cool down scene).
+        if "fan" in changes and "turbo" not in changes and (self.state or {}).get("turbo"):
+            changes["turbo"] = False
         before = dict(self.state or {})
         self.state = await self.ac.apply(changes)
         self.last_seen = time.time()

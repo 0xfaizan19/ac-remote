@@ -268,9 +268,9 @@ function render(){
   const frac=t?Math.max(0,Math.min(1,(t-lo)/(hi-lo))):0;
   $("#arc").setAttribute("stroke-dasharray",`${(a.power?490*frac:0).toFixed(0)} 654`);$("#arc").style.stroke=`var(${col})`;$("#arc").style.opacity=a.power?1:0;
   const m=$("#modes");m.innerHTML="";MODES.forEach(([k,l,i])=>m.append(chip(a.mode===k,l,i,()=>set({mode:k,power:true}))));
-  const fk=pendingFan??a.fan, fi=FAN_SPEEDS.findIndex(f=>f[0]===fk);
-  if(!fanDrag){if(fi>=0)$("#fanSlider").value=fi+1;paintFan(+$("#fanSlider").value,fi<0)}
-  $("#fanTurbo").classList.toggle("on",!!a.turbo);
+  // Fan speed, Auto and Turbo are one choice: exactly one of them shows as selected.
+  const fk=pendingFan??(a.turbo?"turbo":a.fan), fi=FAN_SPEEDS.findIndex(f=>f[0]===fk);
+  if(!fanDrag){if(fi>=0)$("#fanSlider").value=fi+1;paintFan(+$("#fanSlider").value,fi>=0?null:fk==="turbo"?"turbo":"auto")}
   const q=$("#quick");q.innerHTML="";QUICK.forEach(([k,l,i])=>q.append(chip(a[k],l,i,()=>set({[k]:!a[k]}))));
   const sc=$("#scenes");sc.innerHTML="";S.scenes.forEach(s=>sc.append(chip(false,s.name,s.icon,()=>api("/api/scene/"+s.id,{}).then(()=>toast(s.name+" ✓")).catch(()=>{}))));
   renderTimer();renderSched();renderAuto();renderHist();renderMore();
@@ -295,21 +295,24 @@ $("#plus").onclick=()=>bump(1);$("#minus").onclick=()=>bump(-1);
 const FAN_SPEEDS=FANS.filter(f=>f[0]!=="auto");
 let pendingFan=null, fanDrag=false;
 const fanPos=i=>`calc(14px + ${i} * (100% - 28px) / 4)`;  // centre of stop i (thumb is 28px wide)
-function paintFan(v,auto){
+// other: null when a speed is chosen, else "auto" or "turbo" (the slider then shows no speed).
+function paintFan(v,other){
   const fs=$("#fanSlider");
-  fs.classList.toggle("auto",auto);
-  fs.style.setProperty("--p",auto?"0%":fanPos(v-1));
-  fs.setAttribute("aria-valuetext",auto?"Auto":FAN_SPEEDS[v-1][1]);
-  $("#fanLbls").querySelectorAll("span").forEach((s,i)=>s.classList.toggle("on",!auto&&i===v-1));
-  $("#fanAuto").classList.toggle("on",auto);
+  fs.classList.toggle("auto",!!other);
+  fs.style.setProperty("--p",other?"0%":fanPos(v-1));
+  fs.setAttribute("aria-valuetext",other==="turbo"?"Turbo":other?"Auto":FAN_SPEEDS[v-1][1]);
+  $("#fanLbls").querySelectorAll("span").forEach((s,i)=>s.classList.toggle("on",!other&&i===v-1));
+  $("#fanAuto").classList.toggle("on",other==="auto");
+  $("#fanTurbo").classList.toggle("on",other==="turbo");
 }
-function setFan(k){pendingFan=k;render();set({fan:k}).finally(()=>{pendingFan=null})}
+// Picking a speed or Auto turns Turbo off; picking Turbo replaces the speed.
+function setFan(k){pendingFan=k;render();set(k==="turbo"?{turbo:true}:{fan:k,turbo:false}).finally(()=>{pendingFan=null})}
 $("#fanLbls").innerHTML=FAN_SPEEDS.map(([,l],i)=>`<span data-i="${i}" style="left:${fanPos(i)}">${l}</span>`).join("");
 $("#fanLbls").querySelectorAll("span").forEach(s=>s.onclick=()=>setFan(FAN_SPEEDS[+s.dataset.i][0]));
 $("#fanSlider").oninput=e=>{fanDrag=true;paintFan(+e.target.value,false)};
 $("#fanSlider").onchange=e=>{fanDrag=false;setFan(FAN_SPEEDS[+e.target.value-1][0])};
 $("#fanAuto").onclick=()=>setFan("auto");
-$("#fanTurbo").onclick=()=>set({turbo:!S.ac?.turbo});
+$("#fanTurbo").onclick=()=>setFan("turbo");
 $("#powerBtn").onclick=()=>set({power:!S.ac?.power});
 
 // ---------- schedules ----------
