@@ -21,7 +21,7 @@ Family iPhones ─┘    (at home: Wi-Fi · away: Tailscale)
 | Scenes | One-tap presets: Cool down (16 °C + Turbo) and Warm up (30 °C + Turbo), plus your own |
 | Siri | "Hey Siri, turn on the AC" / "turn off the AC", through two Apple Shortcuts that open `/siri/on` or `/siri/off` with the household's Siri key (separate from the passcode). Setup steps and copy buttons are under More → Siri. Home Wi-Fi only |
 | Timer | Turn on or off after 15 min to 8 h, visible on both phones |
-| Schedules | Weekly on/off times with mode, temperature and fan |
+| Schedules | Weekly or once-only on/off times with mode, temperature and fan |
 | Automations | Comfort guard (auto cool/heat if the room gets too hot/cold while off); run-time limit |
 | Outside temperature | Shown under the room temperature and as a line on the History chart. From Open-Meteo (free, no account) for your town; set the town with `.venv/bin/python set_location.py "Town, Province"` |
 | History | Room vs. set temperature chart (6 h to 7 d), hours running today and this week, min/max |

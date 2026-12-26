@@ -20,6 +20,29 @@ async def main():
     await core.apply({"power": False}, "test")
     await core._run_schedules(now)
     res.append(ok(not core.state["power"], "schedule skipped on other days"))
+    # One-time schedules
+    names = lambda: [s["id"] for s in core.data["schedules"]]
+    def once(id, at, **kw):
+        return {"id": id, "name": id, "enabled": True, "date": at.strftime("%Y-%m-%d"), "time": at.strftime("%H:%M"),
+                "days": [], "action": "on", "settings": {"mode": "heat", "target": 21}, **kw}
+    mins = lambda n: dt.timedelta(minutes=n)
+    core.data["schedules"] = [once("due", now), once("later", now + mins(5)), once("off", now, enabled=False)]
+    await core._run_schedules(now)
+    res.append(ok(core.state["power"] and core.state["target"] == 21 and names() == ["later", "off"], "one-time ran and was removed; others kept"))
+    await core.apply({"power": False}, "test")
+    await core._run_schedules(now); await core._run_schedules(now + dt.timedelta(days=7))
+    res.append(ok(not core.state["power"] and "due" not in names(), "one-time never ran again"))
+    core.data["schedules"] = [once("wait", now)]
+    core.ac.connected = False
+    await core._run_schedules(now)
+    kept = names() == ["wait"]
+    core.ac.connected = True
+    await core._run_schedules(now + mins(10))
+    res.append(ok(kept and core.state["power"] and not names(), "one-time waited for an offline AC, then ran"))
+    await core.apply({"power": False}, "test")
+    core.data["schedules"] = [once("old", now - mins(90))]
+    await core._run_schedules(now)
+    res.append(ok(not core.state["power"] and not names(), "one-time over an hour late was dropped, not run"))
     core.data["timer"] = {"at": time.time() - 1, "action": "on", "by": "test"}
     await core._run_timer()
     res.append(ok(core.state["power"] and core.data["timer"] is None, "timer turned AC on and cleared"))

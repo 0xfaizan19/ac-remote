@@ -44,6 +44,14 @@ DEFAULT_RULES = {
 }
 
 
+ONCE_GRACE = dt.timedelta(hours=1)  # how late a one-time schedule may still run
+
+
+def once_at(s):
+    """When a one-time schedule is due (local time)."""
+    return dt.datetime.strptime(f"{s['date']} {s['time']}", "%Y-%m-%d %H:%M")
+
+
 def _load(path, default):
     try:
         return json.loads(path.read_text())
@@ -263,13 +271,38 @@ class App:
 
     async def _run_schedules(self, now):
         hm = now.strftime("%H:%M")
-        for s in self.data["schedules"]:
-            if s.get("enabled") and s.get("time") == hm and now.weekday() in s.get("days", []):
+        for s in list(self.data["schedules"]):
+            if s.get("date"):
+                await self._run_once(s, now)
+            elif s.get("enabled") and s.get("time") == hm and now.weekday() in s.get("days", []):
                 if not self.ac.connected:
                     self.add_log("Schedule", f"Skipped '{s.get('name')}' - AC offline")
                     continue
                 ch = {"power": False} if s["action"] == "off" else {"power": True, **s.get("settings", {})}
                 await self.apply(ch, "Schedule", f"Schedule '{s.get('name') or hm}' ran")
+
+    async def _run_once(self, s, now):
+        """A one-time schedule. It's deleted before it runs, so it can never run twice. If the AC or
+        this Mac was offline at the set time, it still runs up to ONCE_GRACE late, then is dropped."""
+        late = now - once_at(s)
+        if not s.get("enabled") or late < dt.timedelta(0):
+            return
+        expired = late > ONCE_GRACE
+        if not expired and not self.ac.connected:
+            return  # try again next minute
+        label = s.get("name") or s["time"]
+        self.data["schedules"] = [x for x in self.data["schedules"] if x.get("id") != s["id"]]
+        self.save()
+        try:
+            if expired:
+                self.add_log("Schedule", f"Missed one-time '{label}' - AC offline")
+            else:
+                ch = {"power": False} if s["action"] == "off" else {"power": True, **s.get("settings", {})}
+                await self.apply(ch, "Schedule", f"One-time schedule '{label}' ran")
+        except Exception:  # noqa: BLE001
+            log.exception("one-time schedule failed")
+            self.add_log("Schedule", f"One-time '{label}' failed - the AC didn't respond")
+        self.broadcast()
 
     async def _run_rules(self):
         if not (self.state and self.ac.connected):
@@ -480,6 +513,8 @@ async def save_scenes(req):
 async def save_schedules(req):
     core, body = req.app["core"], await req.json()
     out = []
+    current = {s.get("id"): s for s in core.data["schedules"]}
+    this_minute = dt.datetime.now().replace(second=0, microsecond=0)
     for s in body.get("schedules", [])[:40]:
         hh, mm = str(s["time"]).split(":")
         assert 0 <= int(hh) < 24 and 0 <= int(mm) < 60
@@ -488,6 +523,18 @@ async def save_schedules(req):
                     "days": sorted({int(d) for d in s.get("days", []) if 0 <= int(d) <= 6}),
                     "action": "off" if s.get("action") == "off" else "on",
                     "settings": validate_changes(s.get("settings", {}))})
+        if s.get("date"):  # one-time: runs on this date, then is deleted
+            new = out[-1]
+            new.update(date=str(s["date"]), days=[])
+            try:
+                past = once_at(new) < this_minute
+            except ValueError:
+                return web.json_response({"error": "Pick a valid date"}, status=400)
+            if past and new["enabled"] and new != current.get(new["id"]):
+                if s.get("id") and s["id"] not in current:
+                    out.pop()  # it already ran; the phone's list was out of date
+                    continue
+                return web.json_response({"error": "That time has already passed"}, status=400)
     core.data["schedules"] = out
     core.add_log(user_of(req), "Updated schedules")
     core.broadcast()

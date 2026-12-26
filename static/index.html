@@ -57,12 +57,13 @@ button:active{transform:scale(.97)}button:disabled{opacity:.4}
 .sw span{position:absolute;inset:0;background:#d1d5db;border-radius:31px;transition:.2s}
 .sw span:before{content:"";position:absolute;width:27px;height:27px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
 .sw input:checked+span{background:#22c55e}.sw input:checked+span:before{transform:translateX(20px)}
-select,input[type=time],input[type=number],input[type=text],input[type=password]{font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+select,input[type=time],input[type=date],input[type=number],input[type=text],input[type=password]{font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
 nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:5}
 nav button{background:none;display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--mute);padding:4px 8px}
 nav button .ic{font-size:22px}nav button.on{color:var(--acc)}
 .page{display:none}.page.on{display:block}
 .logi{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}.logi:last-child{border:0}
+input[type=date]{min-width:0}
 .days{display:flex;gap:4px}.days button{padding:6px 0;width:36px;font-size:13px}.days button.on{background:var(--acc);color:#fff}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:.3s;pointer-events:none;z-index:9;max-width:90%}
@@ -126,7 +127,7 @@ nav button .ic{font-size:22px}nav button.on{color:var(--acc)}
 
   <!-- SCHEDULES -->
   <section class="page" id="p-sched">
-    <h1>Schedules</h1><p class="mute">Run automatically on the days and times you pick. Both phones see the same list.</p>
+    <h1>Schedules</h1><p class="mute">Run automatically every week, or once only. Both phones see the same list.</p>
     <div id="schedList"></div>
     <button class="pri" style="width:100%" id="addSched">+ Add schedule</button>
   </section>
@@ -322,7 +323,7 @@ function renderSched(){
   if(schedDraft)return; const L=$("#schedList");
   L.innerHTML=S.schedules.length?"":`<div class="card mute">No schedules yet. Example: turn on Cool at 22° on weekdays at 5:00 PM, so it's cool when you get home.</div>`;
   S.schedules.forEach((s,i)=>{const d=document.createElement("div");d.className="card";
-    d.innerHTML=`<div class="row between"><div><b style="font-size:22px">${fmt12(s.time)}</b> <span class="mute">${esc(s.name)}</span><div class="small mute">${s.days.map(x=>"MTWTFSS"[x]).join(" ")||"No days"} · ${s.action==="off"?"Turn off":"Turn on · "+esc(settingsSummary(s.settings))}</div></div>
+    d.innerHTML=`<div class="row between"><div><b style="font-size:22px">${fmt12(s.time)}</b> <span class="mute">${esc(s.name)}</span><div class="small mute">${s.date?"Once only · "+fmtDate(s.date):s.days.map(x=>"MTWTFSS"[x]).join(" ")||"No days"} · ${s.action==="off"?"Turn off":"Turn on · "+esc(settingsSummary(s.settings))}</div></div>
     <label class="sw"><input type="checkbox" ${s.enabled?"checked":""}><span></span></label></div><div class="row" style="gap:8px;margin-top:10px"><button class="small" data-e>Edit</button><button class="small danger" data-d>Delete</button></div>`;
     d.querySelector("input").onchange=e=>{const a=clone(S.schedules);a[i].enabled=e.target.checked;saveSched(a)};
     d.querySelector("[data-e]").onclick=()=>editSched(i);
@@ -330,8 +331,13 @@ function renderSched(){
     L.append(d)});
 }
 function fmt12(t){let[h,m]=t.split(":").map(Number);return`${(h%12)||12}:${String(m).padStart(2,"0")} ${h<12?"AM":"PM"}`}
+const isoDay=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const onceAt=(date,time)=>new Date(`${date}T${time}:00`);
+function fmtDate(x){return onceAt(x,"12:00").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"})}
+// The next day this time comes around: today if it's still ahead, otherwise tomorrow.
+function nextDate(time){const d=new Date();if(onceAt(isoDay(d),time)<=d)d.setDate(d.getDate()+1);return isoDay(d)}
 const clone=o=>JSON.parse(JSON.stringify(o));
-function saveSched(a){return api("/api/schedules",{schedules:a}).then(()=>toast("Saved"))}
+function saveSched(a){return api("/api/schedules",{schedules:a}).then(()=>toast("Saved")).catch(()=>renderSched())}
 $("#addSched").onclick=()=>editSched(-1);
 function editSched(i){
   schedDraft=i>=0?clone(S.schedules[i]):{name:"",enabled:true,time:"17:00",days:[0,1,2,3,4],action:"on",settings:{mode:"cool",target:22,fan:"auto"}};
@@ -339,19 +345,34 @@ function editSched(i){
   L.innerHTML=`<div class="card"><label class="mute small">Name</label><input type="text" id="sn" value="${esc(s.name)}" placeholder="e.g. Before we get home">
   <div style="height:10px"></div><div class="grid2"><div><label class="mute small">Time</label><input type="time" id="st" value="${s.time}"></div>
   <div><label class="mute small">Action</label><select id="sa"><option value="on">Turn on</option><option value="off">Turn off</option></select></div></div>
-  <div style="height:10px"></div><label class="mute small">Days</label><div class="days" id="sd">${DAYS.map((d,k)=>`<button data-k="${k}" class="${s.days.includes(k)?"on":""}">${d}</button>`).join("")}</div>
+  <div style="height:10px"></div><label class="mute small">Repeat</label><div class="seg" id="sr"><button data-r="week">Weekly</button><button data-r="once">Once only</button></div>
+  <div style="height:10px"></div><div id="sweek"><label class="mute small">Days</label><div class="days" id="sd">${DAYS.map((d,k)=>`<button data-k="${k}" class="${(s.date?[0,1,2,3,4]:s.days).includes(k)?"on":""}">${d}</button>`).join("")}</div></div>
+  <div id="sonce"><label class="mute small">Date</label><input type="date" id="sdt" value="${s.date||nextDate(s.time)}" min="${isoDay(new Date())}"><div class="mute small" style="margin-top:6px">Runs one time, then it's removed from the list.</div></div>
   <div id="sonly"><div style="height:10px"></div><div class="grid2"><div><label class="mute small">Mode</label><select id="sm">${MODES.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join("")}</select></div>
   <div><label class="mute small">Temperature</label><input type="number" id="stt" value="${s.settings.target??22}"></div></div>
   <div style="height:10px"></div><label class="mute small">Fan</label><select id="sf">${FANS.map(f=>`<option value="${f[0]}">${f[1]}</option>`).join("")}</select></div>
   <div class="row" style="gap:8px;margin-top:14px"><button class="pri" style="flex:1" id="ss">Save</button><button style="flex:1" id="sc">Cancel</button></div></div>`;
   $("#sa").value=s.action;$("#sm").value=s.settings.mode||"cool";$("#sf").value=s.settings.fan||"auto";
   const vis=()=>$("#sonly").style.display=$("#sa").value==="on"?"block":"none";vis();$("#sa").onchange=vis;
+  let once=!!s.date,datePicked=once;
+  const rep=()=>{$("#sr").querySelectorAll("button").forEach(b=>b.classList.toggle("on",(b.dataset.r==="once")===once));
+    $("#sweek").style.display=once?"none":"block";$("#sonce").style.display=once?"block":"none"};rep();
+  $("#sr").querySelectorAll("button").forEach(b=>b.onclick=()=>{once=b.dataset.r==="once";rep()});
+  $("#sdt").onchange=()=>datePicked=true;
+  $("#st").onchange=e=>{if(!datePicked&&e.target.value)$("#sdt").value=nextDate(e.target.value)};
   $("#sd").querySelectorAll("button").forEach(b=>b.onclick=()=>b.classList.toggle("on"));
   $("#sc").onclick=()=>{schedDraft=null;renderSched()};
-  $("#ss").onclick=()=>{s.name=$("#sn").value;s.time=$("#st").value;s.action=$("#sa").value;
-    s.days=[...$("#sd").querySelectorAll("button.on")].map(b=>+b.dataset.k);
+  $("#ss").onclick=()=>{
+    if(once){const d=$("#sdt").value,t=$("#st").value;
+      if(!d||!t)return toast("Pick a date and time");
+      if(onceAt(d,t)<=new Date())return toast("That time has already passed");
+      s.date=d;s.enabled=true}
+    else delete s.date;
+    s.name=$("#sn").value;s.time=$("#st").value;s.action=$("#sa").value;
+    s.days=once?[]:[...$("#sd").querySelectorAll("button.on")].map(b=>+b.dataset.k);
     s.settings=s.action==="on"?{mode:$("#sm").value,target:+$("#stt").value,fan:$("#sf").value}:{};
-    const a=clone(S.schedules);if(i>=0)a[i]=s;else a.push(s);schedDraft=null;saveSched(a)};
+    // Find it by id: a one-time schedule may have run and left the list while this was open.
+    const a=clone(S.schedules),k=a.findIndex(x=>x.id===s.id);if(k>=0)a[k]=s;else a.push(s);schedDraft=null;saveSched(a)};
 }
 
 // ---------- automations ----------
